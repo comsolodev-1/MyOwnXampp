@@ -3847,6 +3847,11 @@ class Panel:
 
         head = tk.Frame(root, bg="#10151c")
         head.pack(fill="x")
+        self.head = head
+        self.banner = tk.Frame(root, bg="#3d3213")
+        self.banner_label = tk.Label(self.banner, bg="#3d3213", fg="#ffd479", font=("Segoe UI", 10), anchor="w")
+        self.banner_label.pack(side="left", padx=14, pady=9)
+        ttk.Button(self.banner, text="Install now", command=self.install).pack(side="right", padx=14, pady=6)
         tk.Label(head, text="ReClaude", bg="#10151c", fg="#ffffff", font=("Segoe UI", 20, "bold")).pack(side="left", padx=16, pady=10)
         tk.Label(head, text="Control Panel", bg="#10151c", fg="#8b98a9", font=("Segoe UI", 11)).pack(side="left", pady=(10, 0))
         tk.Label(head, text=f"v{VERSION}", bg="#10151c", fg="#8b98a9", font=("Segoe UI", 9)).pack(side="right", padx=16)
@@ -3854,13 +3859,13 @@ class Panel:
         body = ttk.Frame(root)
         body.pack(fill="x", padx=12, pady=(12, 6))
         grid = ttk.Frame(body)
-        grid.pack(side="left", fill="x", expand=True)
+        grid.pack(side="left", fill="x", expand=True, anchor="n")
         side = ttk.Frame(body)
         side.pack(side="right", padx=(14, 0), anchor="n")
 
         for c, text in enumerate(("Module", "PID", "Port(s)", "Actions")):
-            ttk.Label(grid, text=text, font=("Segoe UI", 9, "bold")).grid(row=0, column=c, sticky="w", padx=4, pady=(0, 4))
-        grid.columnconfigure(3, weight=1)
+            ttk.Label(grid, text=text, font=("Segoe UI", 9, "bold"), anchor="center" if c in (1, 2) else "w").grid(row=0, column=c, sticky="ew" if c in (1, 2) else "w", padx=(14 if c == 3 else 4, 4), pady=(0, 4))
+        grid.columnconfigure(0, weight=1)
 
         self.rows = {}
         for r, svc in enumerate(app.services, start=1):
@@ -3871,18 +3876,18 @@ class Panel:
             port = ttk.Label(grid, text="", width=10, anchor="center")
             port.grid(row=r, column=2)
             acts = ttk.Frame(grid)
-            acts.grid(row=r, column=3, sticky="e", padx=(10, 0))
+            acts.grid(row=r, column=3, sticky="w", padx=(10, 0))
             start = ttk.Button(acts, text="Start", width=8, command=lambda s=svc: self.toggle(s))
             start.pack(side="left", padx=2)
             ttk.Button(acts, text="Admin", width=8, command=lambda s=svc: self.admin(s)).pack(side="left", padx=2)
-            cfgb = ttk.Menubutton(acts, text="Config", width=8)
-            menu = tk.Menu(cfgb, tearoff=0)
+            cfgb = ttk.Button(acts, text="Config  \u25be", width=9)
+            menu = tk.Menu(root, tearoff=0)
             for label, action in self.config_entries(svc):
                 if label is None:
                     menu.add_separator()
                 else:
                     menu.add_command(label=label, command=action)
-            cfgb["menu"] = menu
+            cfgb.configure(command=lambda b=cfgb, m=menu: m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height()))
             cfgb.pack(side="left", padx=2)
             ttk.Button(acts, text="Logs", width=8, command=lambda s=svc: LogViewer(root, s.logfile)).pack(side="left", padx=2)
             self.rows[svc] = (name, pid, port, start)
@@ -3908,7 +3913,7 @@ class Panel:
             ("Help", self.help),
             ("Quit", self.quit),
         ):
-            ttk.Button(side, text=label, width=16, command=cmd).pack(pady=2)
+            ttk.Button(side, text=label, width=16, command=cmd).pack(fill="x", pady=2)
 
         self.logbox = tk.Text(root, height=12, bg="#0d1117", fg="#c9d1d9", insertbackground="#c9d1d9", font=("Consolas", 9), wrap="word")
         sb = ttk.Scrollbar(root, command=self.logbox.yview)
@@ -3929,6 +3934,7 @@ class Panel:
         if IS_WIN:
             threading.Thread(target=self.sync_loop, daemon=True).start()
         self.first_run_check()
+        self.update_banner()
         chosen = set(app.cfg.get("autostart_modules", []))
         if chosen and not components_missing():
             app.start_modules(chosen)
@@ -4251,10 +4257,18 @@ class Panel:
         self.app.log("[MariaDB] restoring...")
         threading.Thread(target=work, daemon=True).start()
 
+    def update_banner(self):
+        missing = components_missing()
+        if missing:
+            self.banner_label.configure(text=f"Not downloaded yet: {', '.join(missing)}. One click sets everything up.")
+            self.banner.pack(fill="x", after=self.head)
+        else:
+            self.banner.pack_forget()
+
     def first_run_check(self):
         missing = components_missing()
         if missing:
-            self.app.log("Missing: " + ", ".join(missing))
+            self.app.log("First run: " + ", ".join(missing) + " still need to be downloaded.")
             if messagebox.askyesno(APP, f"Welcome to {APP}!\n\nMissing components: {', '.join(missing)}.\nDownload and install them now? (about 250 MB, one time)"):
                 self.install()
 
@@ -4262,7 +4276,7 @@ class Panel:
         if self.app.any_running():
             messagebox.showinfo(APP, "Stop the modules before installing or repairing components.")
             return
-        install_wizard(self.root, self.app, force=force)
+        install_wizard(self.root, self.app, force=force, on_done=lambda ok: self.update_banner())
 
     def on_php_change(self):
         if self.app.any_running():
@@ -4382,7 +4396,7 @@ class Panel:
             tag = None
             if "failed" in low or "error" in low or "crashed" in low or "missing" in low or "disabled" in low or "denied" in low:
                 tag = "err"
-            elif any(w in low for w in ("busy", "taken", "killing", "forcing", "exited", "restart", "blocked", "held by", "waiting")):
+            elif any(w in low for w in ("busy", "taken", "killing", "forcing", "exited", "restart", "blocked", "held by", "waiting", "first run")):
                 tag = "warn"
             elif any(w in low for w in ("running", "recovered", "done", "ready", "installed", "stopped", "received mail", "login ok", "attached")):
                 tag = "ok"
